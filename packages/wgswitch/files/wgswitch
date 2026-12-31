@@ -332,7 +332,9 @@ cmd_remove() {
     if [ "$(state_get profile)" = "$_cr_n" ] && [ "$(state_get enabled)" = 1 ] && [ "${2:-}" != "--force" ]; then
         die "'$_cr_n' is the connected profile - disconnect or connect to another one first"
     fi
-    rm -f "$_cr_f" && echo "removed profile '$_cr_n'"
+    rm -f "$_cr_f" || die "删除失败"
+    if [ "$(state_get preferred)" = "$_cr_n" ]; then state_set preferred ""; fi
+    echo "removed profile '$_cr_n'"
     awk -F "$TAB" -v n="$_cr_n" '$1 != n' "$WGS_RESULTS" > "$WGS_RESULTS.tmp" 2>/dev/null && mv "$WGS_RESULTS.tmp" "$WGS_RESULTS"
     return 0
 }
@@ -340,6 +342,7 @@ cmd_remove() {
 cmd_list() {
     load_config
     _cl_json=0; [ "${1:-}" = "--json" ] && _cl_json=1
+    _cl_pref=$(state_get preferred)
     _cl_cur=$(state_get profile); _cl_en=$(state_get enabled)
     [ "$_cl_json" = 1 ] && printf '['
     _cl_first=1
@@ -381,9 +384,10 @@ list_row() {  # list_row <source> ; uses _cl_* and P_* from the caller
     _cl_ep=; [ -z "$_cl_err" ] && _cl_ep=$(ep_display "$P_EP_HOST" "$P_EP_PORT")
     if [ "$_cl_json" = 1 ]; then
         [ "$_cl_first" = 1 ] || printf ','
-        printf '{"name":"%s","source":"%s","endpoint":"%s","valid":%s,"error":"%s","active":%s,"test":{"status":"%s","ms":%s,"ts":%s,"detail":"%s"}}' \
+        printf '{"name":"%s","source":"%s","endpoint":"%s","valid":%s,"error":"%s","active":%s,"preferred":%s,"test":{"status":"%s","ms":%s,"ts":%s,"detail":"%s"}}' \
             "$(json_str "$_cl_n")" "$(json_str "$1")" "$(json_str "$_cl_ep")" "$([ -z "$_cl_err" ] && echo true || echo false)" \
             "$(json_str "$_cl_err")" "$([ "$_cl_act" = 1 ] && echo true || echo false)" \
+            "$([ "$_cl_pref" = "$_cl_n" ] && echo true || echo false)" \
             "$(json_str "$_cl_st")" "${_cl_ms:-null}" "${_cl_ts:-null}" "$(json_str "$_cl_dt")"
     else
         if [ -n "$_cl_err" ]; then _cl_txt="INVALID: $_cl_err"
@@ -621,6 +625,10 @@ case "$_cmd" in
     test|best|killswitch|ks) die "此版本不修改探测路由和故障切换策略" ;;
 esac
 case "$_cmd" in
+    prefer)
+        need_root; load_config
+        valid_name "$1" && [ -f "$(profile_path "$1")" ] && profile_load "$1" || die "配置无效"
+        state_set preferred "$1" && [ "$(state_get preferred)" = "$1" ] || die "保存失败" ;;
     list|ls) cmd_list "$@" ;;
     show) cmd_show "$@" ;;
     add|import) cmd_add "$@" ;;

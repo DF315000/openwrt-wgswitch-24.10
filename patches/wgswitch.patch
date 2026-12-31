@@ -1,6 +1,6 @@
 diff -ruN upstream/wgswitch/Makefile packages/wgswitch/Makefile
 --- upstream/wgswitch/Makefile	2026-12-16 12:01:24
-+++ packages/wgswitch/Makefile	2026-12-31 23:55:18
++++ packages/wgswitch/Makefile	2027-01-01 02:44:58
 @@ -39,7 +39,8 @@
  
  define Package/wgswitch/install
@@ -115,8 +115,8 @@ diff -ruN upstream/wgswitch/files/lib.sh packages/wgswitch/files/lib.sh
          uci -q delete "network.$_s" 2>/dev/null || true
 diff -ruN upstream/wgswitch/files/panel packages/wgswitch/files/panel
 --- upstream/wgswitch/files/panel	1970-01-01 08:00:00
-+++ packages/wgswitch/files/panel	2026-12-31 23:55:18
-@@ -0,0 +1,23 @@
++++ packages/wgswitch/files/panel	2027-01-01 02:44:32
+@@ -0,0 +1,24 @@
 +#!/bin/sh
 +# Restricted LuCI entry point for the 24.10 port.
 +umask 077
@@ -130,6 +130,7 @@ diff -ruN upstream/wgswitch/files/panel packages/wgswitch/files/panel
 +[ "${#name}" -le 64 ] || exit 2
 +case "$1" in
 + connect) exec "$cli" connect --bg "$name";;
++ prefer) exec "$cli" prefer "$name";;
 + remove) exec "$cli" remove "$name";;
 + import)
 +  case "$3" in ''|*[!a-f0-9]*) exit 2;; esac
@@ -142,7 +143,7 @@ diff -ruN upstream/wgswitch/files/panel packages/wgswitch/files/panel
 +esac
 diff -ruN upstream/wgswitch/files/wgswitch packages/wgswitch/files/wgswitch
 --- upstream/wgswitch/files/wgswitch	2026-12-16 12:01:24
-+++ packages/wgswitch/files/wgswitch	2026-12-31 23:54:29
++++ packages/wgswitch/files/wgswitch	2027-01-01 02:44:32
 @@ -3,6 +3,7 @@
  # wgswitch - manage, test and switch WireGuard client profiles on OpenWrt.
  # See `wgswitch help`. Library: /usr/lib/wgswitch/lib.sh
@@ -172,7 +173,38 @@ diff -ruN upstream/wgswitch/files/wgswitch packages/wgswitch/files/wgswitch
      _dd_rc=0
      if [ "$1" = 1 ]; then run_hook disconnect || _dd_rc=3; fi
      if uci -q get "network.$IFACE" >/dev/null 2>&1; then
-@@ -415,8 +423,8 @@
+@@ -324,7 +332,9 @@
+     if [ "$(state_get profile)" = "$_cr_n" ] && [ "$(state_get enabled)" = 1 ] && [ "${2:-}" != "--force" ]; then
+         die "'$_cr_n' is the connected profile - disconnect or connect to another one first"
+     fi
+-    rm -f "$_cr_f" && echo "removed profile '$_cr_n'"
++    rm -f "$_cr_f" || die "删除失败"
++    if [ "$(state_get preferred)" = "$_cr_n" ]; then state_set preferred ""; fi
++    echo "removed profile '$_cr_n'"
+     awk -F "$TAB" -v n="$_cr_n" '$1 != n' "$WGS_RESULTS" > "$WGS_RESULTS.tmp" 2>/dev/null && mv "$WGS_RESULTS.tmp" "$WGS_RESULTS"
+     return 0
+ }
+@@ -332,6 +342,7 @@
+ cmd_list() {
+     load_config
+     _cl_json=0; [ "${1:-}" = "--json" ] && _cl_json=1
++    _cl_pref=$(state_get preferred)
+     _cl_cur=$(state_get profile); _cl_en=$(state_get enabled)
+     [ "$_cl_json" = 1 ] && printf '['
+     _cl_first=1
+@@ -373,9 +384,10 @@
+     _cl_ep=; [ -z "$_cl_err" ] && _cl_ep=$(ep_display "$P_EP_HOST" "$P_EP_PORT")
+     if [ "$_cl_json" = 1 ]; then
+         [ "$_cl_first" = 1 ] || printf ','
+-        printf '{"name":"%s","source":"%s","endpoint":"%s","valid":%s,"error":"%s","active":%s,"test":{"status":"%s","ms":%s,"ts":%s,"detail":"%s"}}' \
++        printf '{"name":"%s","source":"%s","endpoint":"%s","valid":%s,"error":"%s","active":%s,"preferred":%s,"test":{"status":"%s","ms":%s,"ts":%s,"detail":"%s"}}' \
+             "$(json_str "$_cl_n")" "$(json_str "$1")" "$(json_str "$_cl_ep")" "$([ -z "$_cl_err" ] && echo true || echo false)" \
+             "$(json_str "$_cl_err")" "$([ "$_cl_act" = 1 ] && echo true || echo false)" \
++            "$([ "$_cl_pref" = "$_cl_n" ] && echo true || echo false)" \
+             "$(json_str "$_cl_st")" "${_cl_ms:-null}" "${_cl_ts:-null}" "$(json_str "$_cl_dt")"
+     else
+         if [ -n "$_cl_err" ]; then _cl_txt="INVALID: $_cl_err"
+@@ -415,8 +427,8 @@
      [ -z "$(ls "$WGS_RUN/queue" 2>/dev/null)" ] || _st_busy="${_st_busy:-queued}"
      _st_daemon=0; [ -n "$(cat "$WGS_RUN/daemon.pid" 2>/dev/null)" ] && kill -0 "$(cat "$WGS_RUN/daemon.pid")" 2>/dev/null && _st_daemon=1
      if [ "$_st_json" = 1 ]; then
@@ -183,7 +215,7 @@ diff -ruN upstream/wgswitch/files/wgswitch packages/wgswitch/files/wgswitch
              "$(json_str "$_st_ep")" "$_st_rt" "$KILLSWITCH"
          printf '"up":%s,"handshake_age":%s,"rx":%s,"tx":%s,"rtt_ms":%s,"loss_pct":%s,"health_ts":%s,"daemon":%s,"event":"%s","test":"%s","busy":"%s"}\n' \
              "$([ "$_st_up" = 1 ] && echo true || echo false)" "$_st_age" "$_st_rx" "$_st_tx" \
-@@ -586,7 +594,7 @@
+@@ -586,7 +598,7 @@
                      [ "$(rt_get)" = blocked ] || rt_set degraded
                      log_warn "health check failed ($_dm_fails/$FAIL_THRESHOLD): up=$H_UP handshake_age=${H_AGE}s loss=${H_LOSS}%"
                      if [ "$_dm_fails" -ge "$FAIL_THRESHOLD" ]; then
@@ -192,18 +224,22 @@ diff -ruN upstream/wgswitch/files/wgswitch packages/wgswitch/files/wgswitch
                          _dm_fails=0
                      fi
                  fi
-@@ -607,6 +615,11 @@
- 
+@@ -608,6 +620,15 @@
  # ---------------------------------------------------------------------------
  _cmd="${1:-help}"; [ $# -gt 0 ] && shift
-+case "$_cmd" in
+ case "$_cmd" in
 +    connect|up|reconnect|disconnect|down|daemon)
 +        [ "$(cfg live 0)" = 1 ] || die "隔离预览中，未启用隧道控制" ;;
 +    test|best|killswitch|ks) die "此版本不修改探测路由和故障切换策略" ;;
 +esac
- case "$_cmd" in
++case "$_cmd" in
++    prefer)
++        need_root; load_config
++        valid_name "$1" && [ -f "$(profile_path "$1")" ] && profile_load "$1" || die "配置无效"
++        state_set preferred "$1" && [ "$(state_get preferred)" = "$1" ] || die "保存失败" ;;
      list|ls) cmd_list "$@" ;;
      show) cmd_show "$@" ;;
+     add|import) cmd_add "$@" ;;
 diff -ruN upstream/wgswitch/files/wgswitch.config packages/wgswitch/files/wgswitch.config
 --- upstream/wgswitch/files/wgswitch.config	2026-12-16 12:01:24
 +++ packages/wgswitch/files/wgswitch.config	2027-01-01 02:43:56

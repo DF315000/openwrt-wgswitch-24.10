@@ -28,6 +28,8 @@ return view.extend({
    var st=d[0],profiles=d[1],live=st.live&&st.daemon;
    var rows=profiles.map(function(p){
     var tools=[];
+    if(p.valid&&!p.preferred)tools.push(btn('设为首选',function(){return run(['prefer',p.name]).then(refresh);},'apply'));
+    if(p.preferred)tools.push(E('strong',{style:'margin-right:1em;color:var(--primary,#5469db)'},'首选配置'));
     if(live&&p.valid&&!p.active)tools.push(btn('连接测试',function(){return run(['connect',p.name]).then(refresh);},'apply'));
     if(!p.active)tools.push(btn('删除',function(){
      if(window.confirm('确定删除 '+p.name+'？'))return run(['remove',p.name]).then(refresh);
@@ -40,7 +42,7 @@ return view.extend({
    if(!rows.length)rows.push(E('p',{style:'padding:24px 0;text-align:center;opacity:.75'},'还没有配置，选择 .conf 文件后点击导入。'));
    dom.content(content,[E('div',{'class':'cbi-section',style:'padding:1.25rem'},[
     E('h3',{},'配置列表 · '+profiles.length),
-    E('p',{},live?'隔离握手模式 · 不转发 LAN 流量':'隔离预览 · 仅管理配置，不改变当前网络和首页开关'),
+    E('p',{},live?'隔离握手模式 · 不转发 LAN 流量':'隔离预览 · 选择首选配置不会连接，不改变当前网络和首页开关'),
     live&&st.enabled?btn('断开测试',function(){return run(['disconnect']).then(refresh);},'negative'):E('span'),
     E('div',{},rows)])]);
   }

@@ -1,7 +1,7 @@
 diff -ruN upstream/luci-app-wgswitch/htdocs/luci-static/resources/view/wgswitch/main.js packages/luci-app-wgswitch/htdocs/luci-static/resources/view/wgswitch/main.js
 --- upstream/luci-app-wgswitch/htdocs/luci-static/resources/view/wgswitch/main.js	2026-12-16 12:01:24
-+++ packages/luci-app-wgswitch/htdocs/luci-static/resources/view/wgswitch/main.js	2026-12-31 23:55:18
-@@ -2,386 +2,64 @@
++++ packages/luci-app-wgswitch/htdocs/luci-static/resources/view/wgswitch/main.js	2027-01-01 02:44:32
+@@ -2,386 +2,66 @@
  'require view';
  'require fs';
  'require ui';
@@ -407,6 +407,8 @@ diff -ruN upstream/luci-app-wgswitch/htdocs/luci-static/resources/view/wgswitch/
 +   var st=d[0],profiles=d[1],live=st.live&&st.daemon;
 +   var rows=profiles.map(function(p){
 +    var tools=[];
++    if(p.valid&&!p.preferred)tools.push(btn('设为首选',function(){return run(['prefer',p.name]).then(refresh);},'apply'));
++    if(p.preferred)tools.push(E('strong',{style:'margin-right:1em;color:var(--primary,#5469db)'},'首选配置'));
 +    if(live&&p.valid&&!p.active)tools.push(btn('连接测试',function(){return run(['connect',p.name]).then(refresh);},'apply'));
 +    if(!p.active)tools.push(btn('删除',function(){
 +     if(window.confirm('确定删除 '+p.name+'？'))return run(['remove',p.name]).then(refresh);
@@ -419,7 +421,7 @@ diff -ruN upstream/luci-app-wgswitch/htdocs/luci-static/resources/view/wgswitch/
 +   if(!rows.length)rows.push(E('p',{style:'padding:24px 0;text-align:center;opacity:.75'},'还没有配置，选择 .conf 文件后点击导入。'));
 +   dom.content(content,[E('div',{'class':'cbi-section',style:'padding:1.25rem'},[
 +    E('h3',{},'配置列表 · '+profiles.length),
-+    E('p',{},live?'隔离握手模式 · 不转发 LAN 流量':'隔离预览 · 仅管理配置，不改变当前网络和首页开关'),
++    E('p',{},live?'隔离握手模式 · 不转发 LAN 流量':'隔离预览 · 选择首选配置不会连接，不改变当前网络和首页开关'),
 +    live&&st.enabled?btn('断开测试',function(){return run(['disconnect']).then(refresh);},'negative'):E('span'),
 +    E('div',{},rows)])]);
 +  }
@@ -464,8 +466,8 @@ diff -ruN upstream/luci-app-wgswitch/root/usr/share/luci/menu.d/luci-app-wgswitc
 +"action":{"type":"view","path":"wgswitch/main"},"depends":{"acl":["luci-app-wgswitch"]}}}
 diff -ruN upstream/luci-app-wgswitch/root/usr/share/rpcd/acl.d/luci-app-wgswitch.json packages/luci-app-wgswitch/root/usr/share/rpcd/acl.d/luci-app-wgswitch.json
 --- upstream/luci-app-wgswitch/root/usr/share/rpcd/acl.d/luci-app-wgswitch.json	2026-12-16 12:01:24
-+++ packages/luci-app-wgswitch/root/usr/share/rpcd/acl.d/luci-app-wgswitch.json	2026-12-31 23:55:18
-@@ -1,23 +1,9 @@
++++ packages/luci-app-wgswitch/root/usr/share/rpcd/acl.d/luci-app-wgswitch.json	2027-01-01 02:44:32
+@@ -1,23 +1,10 @@
 -{
 -	"luci-app-wgswitch": {
 -		"description": "Grant access to wgswitch (WireGuard profile switcher)",
@@ -495,6 +497,7 @@ diff -ruN upstream/luci-app-wgswitch/root/usr/share/rpcd/acl.d/luci-app-wgswitch
 +"write":{"ubus":{"file":["exec","write"]},"file":{
 +"/var/run/wgswitch/in-*":["write"],
 +"/usr/lib/wgswitch/panel import *":["exec"],
++"/usr/lib/wgswitch/panel prefer *":["exec"],
 +"/usr/lib/wgswitch/panel remove *":["exec"],
 +"/usr/lib/wgswitch/panel connect *":["exec"],
 +"/usr/lib/wgswitch/panel disconnect":["exec"]}}}}

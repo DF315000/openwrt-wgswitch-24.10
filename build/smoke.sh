@@ -33,6 +33,13 @@ $p import "${name}_B" "$id"
 items=$($p list)
 echo "$items" | grep -Fq '"name":"'"$name"'"'
 echo "$items" | grep -Fq '"name":"'"${name}_B"'"'
+if [ -z "$(uci -q get wgswitch.state.preferred || true)" ]; then
+ if $p prefer "${name}_missing" 2>/dev/null; then exit 1; fi
+ $p prefer "$name"
+ $p prefer "${name}_B"
+ test "$(uci get wgswitch.state.preferred)" = "${name}_B"
+ $p list | grep -Fq '"preferred":true'
+fi
 $p remove "${name}_B"
 test ! -e "$second"
 if $p connect "$name" >/dev/null 2>&1; then exit 1; fi

@@ -3,7 +3,7 @@ from pathlib import Path
 import gzip, hashlib, io, tarfile, json, os
 os.chdir(Path(__file__).resolve().parents[1])
 Path('releases').mkdir(exist_ok=True)
-version='0.1.0-r2'
+version='0.1.0-r3'
 def archive(items):
  buf=io.BytesIO()
  with tarfile.open(fileobj=buf,mode='w',format=tarfile.GNU_FORMAT) as tar:

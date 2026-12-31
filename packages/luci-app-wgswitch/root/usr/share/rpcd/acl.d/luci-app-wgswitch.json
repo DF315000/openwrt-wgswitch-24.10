@@ -4,6 +4,7 @@
 "write":{"ubus":{"file":["exec","write"]},"file":{
 "/var/run/wgswitch/in-*":["write"],
 "/usr/lib/wgswitch/panel import *":["exec"],
+"/usr/lib/wgswitch/panel prefer *":["exec"],
 "/usr/lib/wgswitch/panel remove *":["exec"],
 "/usr/lib/wgswitch/panel connect *":["exec"],
 "/usr/lib/wgswitch/panel disconnect":["exec"]}}}}

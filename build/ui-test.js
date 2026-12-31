@@ -7,6 +7,7 @@ const rpc={
  async exec(path,[cmd,name]){
   assert.equal(path,'/usr/lib/wgswitch/panel');
   if(cmd==='import'){assert.equal(temp,'UI mock');list.push({valid:true,name,endpoint:'example.invalid:51820'});}
+  if(cmd==='prefer')list.forEach(x=>x.preferred=x.name===name);
   if(cmd==='remove')list=list.filter(x=>x.name!==name);
   return {code:0,stdout:JSON.stringify(cmd==='list'?list:{live:false})};
  }
@@ -20,5 +21,6 @@ const page=Function('view','fs','ui','poll','dom','E','document','window',code)(
  const click=async key=>{let b=find(root,key);b.attrs.click.call(b);await tick();assert.deepEqual(errors,[])};
  find(root,'input').files=[{size:7,name:'test.conf',text:async()=> 'UI mock'}];
  await click('导入配置');await draw();assert.equal(list.length,1);assert(!find(root,'连接测试'));
+ await click('设为首选');assert(find(root,'首选配置'));assert(!find(root,'连接测试'));
  await click('删除');assert.equal(list.length,0);console.log('UI mock PASS');
 })()
