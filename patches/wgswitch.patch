@@ -1,0 +1,263 @@
+diff -ruN upstream/wgswitch/Makefile packages/wgswitch/Makefile
+--- upstream/wgswitch/Makefile	2026-12-16 12:01:24
++++ packages/wgswitch/Makefile	2026-12-31 23:55:18
+@@ -39,7 +39,8 @@
+ 
+ define Package/wgswitch/install
+ 	$(INSTALL_DIR) $(1)/usr/sbin $(1)/usr/lib/wgswitch $(1)/usr/lib/wgswitch/providers $(1)/etc/init.d \
+-		$(1)/etc/config $(1)/lib/upgrade/keep.d $(1)/etc/wireguard
++		$(1)/etc/config $(1)/lib/upgrade/keep.d $(1)/etc/wgswitch/profiles
++	$(INSTALL_BIN) ./files/panel $(1)/usr/lib/wgswitch/panel
+ 	$(INSTALL_BIN) ./files/wgswitch $(1)/usr/sbin/wgswitch
+ 	$(SED) 's/@VERSION@/$(PKG_VERSION)-r$(PKG_RELEASE)/' $(1)/usr/sbin/wgswitch
+ 	$(INSTALL_DATA) ./files/lib.sh $(1)/usr/lib/wgswitch/lib.sh
+@@ -51,8 +52,8 @@
+ define Package/wgswitch/postinst
+ #!/bin/sh
+ [ -n "$${IPKG_INSTROOT}" ] && exit 0
+-chmod 700 /etc/wireguard 2>/dev/null
+-chmod 600 /etc/wireguard/*.conf 2>/dev/null
++chmod 700 /etc/wgswitch/profiles 2>/dev/null
++chmod 600 /etc/wgswitch/profiles/*.conf 2>/dev/null
+ exit 0
+ endef
+ 
+diff -ruN upstream/wgswitch/files/lib.sh packages/wgswitch/files/lib.sh
+--- upstream/wgswitch/files/lib.sh	2026-12-16 12:01:24
++++ packages/wgswitch/files/lib.sh	2027-01-01 00:00:37
+@@ -67,7 +67,7 @@
+ # 'fastest' (0.1.x) is kept as an alias of fastest-block.
+ ks_mode() {
+     case "$1" in
+-        block|fastest-block|fastest-direct|direct) printf '%s' "$1" ;;
++        monitor|block|fastest-block|fastest-direct|direct) printf '%s' "$1" ;;
+         fastest) printf 'fastest-block' ;;
+         *) return 1 ;;
+     esac
+@@ -77,7 +77,10 @@
+ load_config() {
+     IFACE=$(cfg interface wg0)
+     CONF_DIR=$(cfg conf_dir /etc/wireguard)
+-    KILLSWITCH=$(cfg killswitch fastest-block)
++    KILLSWITCH=$(cfg killswitch monitor)
++    [ "$IFACE" = wg_test ] || die "本版仅管理 wg_test"
++    [ "$CONF_DIR" = /etc/wgswitch/profiles ] || die "配置目录不匹配"
++    KILLSWITCH=monitor
+     ROUTE_MODE=$(cfg route_mode split)
+     INTERVAL=$(cfg check_interval 15)
+     FAIL_THRESHOLD=$(cfg fail_threshold 3)
+@@ -86,7 +89,7 @@
+     PROBE_TIMEOUT=$(cfg probe_timeout 7)
+     FAILOVER_CANDIDATES=$(cfg failover_candidates 5)
+     PING_TARGETS=$(cfg ping_target "1.1.1.1 1.0.0.1")
+-    HOOK=$(cfg hook "")
++    HOOK=
+     HOOK_TIMEOUT=$(cfg hook_timeout 90)
+     PROBE_IF=$(cfg probe_interface wgsprobe)
+     FWMARK=$(cfg fwmark 0x5157)
+@@ -155,28 +158,30 @@
+ 
+ # run_timeout <seconds> <cmd...> : runs cmd, kills it after N seconds.
+ # Returns cmd's status, or 124 on timeout.
+-# The watchdog must not hold the caller's stdout/stderr: $(...), pipes and
+-# rpcd (every LuCI exec) wait until all writers have closed them, so a
+-# watchdog sleep holding them made each call last the full timeout (0.2.0
+-# and earlier). Stopping the watchdog also ends its sleep.
+-run_timeout() {
+-    _rt_s="$1"; shift
+-    "$@" &
++# 24.10 BusyBox ash: signal completion via a private FIFO. No timer
++# subprocess can be orphaned when the command returns immediately.
++run_timeout() (
++    _rt_s=$1; shift
++    _rt_dir=$(mktemp -d /tmp/wgs-time.XXXXXX) || exit 125
++    trap 'rm -f "$_rt_dir/done" "$_rt_dir/expired"; rmdir "$_rt_dir"' EXIT
++    mkfifo "$_rt_dir/done" || exit 125
++    exec 8<>"$_rt_dir/done"
++    "$@" 8>&- &
+     _rt_pid=$!
+     (
+-        trap 'kill "$_rt_sl" 2>/dev/null; exit 0' TERM
+-        sleep "$_rt_s" & _rt_sl=$!
+-        wait "$_rt_sl" && kill "$_rt_pid" 2>/dev/null
++        if ! read -r -t "$_rt_s" _rt_msg <&8; then
++            : > "$_rt_dir/expired"
++            kill "$_rt_pid" 2>/dev/null
++        fi
+     ) </dev/null >/dev/null 2>&1 &
+     _rt_w=$!
+-    wait "$_rt_pid"; _rt_rc=$?
+-    if kill -0 "$_rt_w" 2>/dev/null; then
+-        kill "$_rt_w" 2>/dev/null; wait "$_rt_w" 2>/dev/null
+-    else
+-        _rt_rc=124
+-    fi
+-    return "$_rt_rc"
+-}
++    _rt_rc=0
++    wait "$_rt_pid" || _rt_rc=$?
++    echo done >&8
++    wait "$_rt_w" || :
++    [ ! -e "$_rt_dir/expired" ] || exit 124
++    exit "$_rt_rc"
++)
+ 
+ json_str() {  # escape for a JSON string value
+     printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g; s/	/\\t/g' | tr -d '\r\n'
+@@ -400,7 +405,7 @@
+     for _a in $P_ADDR; do [ -n "$_a" ] && uci add_list "network.$IFACE.addresses=$_a"; done
+     IFS=$_na_old
+     if [ -n "$P_MTU" ]; then uci set "network.$IFACE.mtu=$P_MTU"; else uci -q delete "network.$IFACE.mtu" 2>/dev/null || true; fi
+-    uci set "network.$IFACE.auto=1"
++    uci set "network.$IFACE.auto=0" # test-only, never boot the lab interface
+ 
+     for _s in $(uci -q show network 2>/dev/null | sed -n "s/^network\.\([^.=]*\)=wireguard_$IFACE\$/\1/p"); do
+         uci -q delete "network.$_s" 2>/dev/null || true
+diff -ruN upstream/wgswitch/files/panel packages/wgswitch/files/panel
+--- upstream/wgswitch/files/panel	1970-01-01 08:00:00
++++ packages/wgswitch/files/panel	2026-12-31 23:55:18
+@@ -0,0 +1,23 @@
++#!/bin/sh
++# Restricted LuCI entry point for the 24.10 port.
++umask 077
++cli=/usr/sbin/wgswitch
++case "$1" in
++ status|list) exec "$cli" "$1" --json;;
++ disconnect) exec "$cli" disconnect --bg;;
++esac
++name=$2
++case "$name" in ''|[-.]*|*[!a-zA-Z0-9_.-]*|*.conf) exit 2;; esac
++[ "${#name}" -le 64 ] || exit 2
++case "$1" in
++ connect) exec "$cli" connect --bg "$name";;
++ remove) exec "$cli" remove "$name";;
++ import)
++  case "$3" in ''|*[!a-f0-9]*) exit 2;; esac
++  f=/var/run/wgswitch/in-$3
++  [ -f "$f" ] && [ ! -L "$f" ] || exit 2
++  trap 'rm -f "$f"' EXIT
++  [ "$(wc -c < "$f")" -le 32768 ] || exit 2
++  "$cli" add "$f" "$name";;
++ *) exit 2;;
++esac
+diff -ruN upstream/wgswitch/files/wgswitch packages/wgswitch/files/wgswitch
+--- upstream/wgswitch/files/wgswitch	2026-12-16 12:01:24
++++ packages/wgswitch/files/wgswitch	2026-12-31 23:54:29
+@@ -3,6 +3,7 @@
+ # wgswitch - manage, test and switch WireGuard client profiles on OpenWrt.
+ # See `wgswitch help`. Library: /usr/lib/wgswitch/lib.sh
+ # =============================================================================
++umask 077
+ WGS_VERSION="@VERSION@"
+ WGS_LIB="${WGSWITCH_LIB:-/usr/lib/wgswitch/lib.sh}"
+ # shellcheck source=lib.sh
+@@ -64,6 +65,12 @@
+ do_connect() {  # do_connect <name> <run_hook 0|1>
+     profile_load "$1" || { log_err "cannot connect to '$1': $P_ERR"; return 1; }
+     [ -z "$P_IGNORED" ] || log_warn "'$1': ignoring wg-quick keys not used on OpenWrt: $P_IGNORED (scripts like PostUp are never run)"
++    [ "$(cfg live 0)" = 1 ] && [ "$ROUTE_MODE" = none ] || { log_err "仅允许隔离握手"; return 1; }
++    [ -z "$(uci changes network)" ] || return 1
++    ! ip link show wg_home >/dev/null 2>&1 || { log_err "wg_home 正在使用"; return 1; }
++    [ -z "$(uci -q get network.wg_test)" ] || [ "$(uci -q get network.wg_test_peer.description)" = wgswitch ] || return 1
++    # Prevent connected subnet routes for the handshake-only interface.
++    P_ADDR=$(echo "$P_ADDR" | awk -F, '{for(i=1;i<=NF;i++){sub(/\/.*/,"",$i);printf "%s%s%s",i==1?"":",",$i,index($i,":")?"/128":"/32"}}')
+     _dc_host=$P_EP_HOST
+     if _dc_ip=$(endpoint_ip "$P_EP_HOST"); then _dc_host=$_dc_ip; fi
+     _dc_prev=$(state_get profile)
+@@ -107,6 +114,7 @@
+ }
+ 
+ do_disconnect() {  # do_disconnect <run_hook 0|1> <event text>
++    [ -z "$(uci changes network)" ] || return 1
+     _dd_rc=0
+     if [ "$1" = 1 ]; then run_hook disconnect || _dd_rc=3; fi
+     if uci -q get "network.$IFACE" >/dev/null 2>&1; then
+@@ -415,8 +423,8 @@
+     [ -z "$(ls "$WGS_RUN/queue" 2>/dev/null)" ] || _st_busy="${_st_busy:-queued}"
+     _st_daemon=0; [ -n "$(cat "$WGS_RUN/daemon.pid" 2>/dev/null)" ] && kill -0 "$(cat "$WGS_RUN/daemon.pid")" 2>/dev/null && _st_daemon=1
+     if [ "$_st_json" = 1 ]; then
+-        printf '{"version":"%s","interface":"%s","enabled":%s,"profile":"%s","endpoint":"%s","state":"%s","killswitch":"%s",' \
+-            "$WGS_VERSION" "$IFACE" "$([ "$_st_en" = 1 ] && echo true || echo false)" "$(json_str "$_st_p")" \
++        printf '{"live":%s,"version":"%s","interface":"%s","enabled":%s,"profile":"%s","endpoint":"%s","state":"%s","killswitch":"%s",' \
++            "$([ "$(cfg live 0)" = 1 ] && echo true || echo false)" "$WGS_VERSION" "$IFACE" "$([ "$_st_en" = 1 ] && echo true || echo false)" "$(json_str "$_st_p")" \
+             "$(json_str "$_st_ep")" "$_st_rt" "$KILLSWITCH"
+         printf '"up":%s,"handshake_age":%s,"rx":%s,"tx":%s,"rtt_ms":%s,"loss_pct":%s,"health_ts":%s,"daemon":%s,"event":"%s","test":"%s","busy":"%s"}\n' \
+             "$([ "$_st_up" = 1 ] && echo true || echo false)" "$_st_age" "$_st_rx" "$_st_tx" \
+@@ -586,7 +594,7 @@
+                     [ "$(rt_get)" = blocked ] || rt_set degraded
+                     log_warn "health check failed ($_dm_fails/$FAIL_THRESHOLD): up=$H_UP handshake_age=${H_AGE}s loss=${H_LOSS}%"
+                     if [ "$_dm_fails" -ge "$FAIL_THRESHOLD" ]; then
+-                        killswitch_act
++                        [ "$KILLSWITCH" = monitor ] || killswitch_act
+                         _dm_fails=0
+                     fi
+                 fi
+@@ -607,6 +615,11 @@
+ 
+ # ---------------------------------------------------------------------------
+ _cmd="${1:-help}"; [ $# -gt 0 ] && shift
++case "$_cmd" in
++    connect|up|reconnect|disconnect|down|daemon)
++        [ "$(cfg live 0)" = 1 ] || die "隔离预览中，未启用隧道控制" ;;
++    test|best|killswitch|ks) die "此版本不修改探测路由和故障切换策略" ;;
++esac
+ case "$_cmd" in
+     list|ls) cmd_list "$@" ;;
+     show) cmd_show "$@" ;;
+diff -ruN upstream/wgswitch/files/wgswitch.config packages/wgswitch/files/wgswitch.config
+--- upstream/wgswitch/files/wgswitch.config	2026-12-16 12:01:24
++++ packages/wgswitch/files/wgswitch.config	2027-01-01 02:43:56
+@@ -1,38 +1,12 @@
+ config wgswitch 'main'
+-	# netifd interface that wgswitch manages. It is also the WireGuard
+-	# device name, so firewall zones can match it with `list device`.
+-	option interface 'wg0'
+-	# where profiles (.conf files, wg-quick format) live
+-	option conf_dir '/etc/wireguard'
+-	# what to do if the connected tunnel dies:
+-	#   block           stay on this server, no internet until it recovers
+-	#   fastest-block   fastest other server that passes traffic, else no internet
+-	#   fastest-direct  fastest other server that passes traffic, else direct
+-	#   direct          disconnect, go out without the VPN
+-	option killswitch 'fastest-block'
+-	# split: route 0.0.0.0/1 + 128.0.0.0/1 (and ::/1 + 8000::/1) via the
+-	#        tunnel for full-tunnel profiles, keeping your default route
+-	#        underneath; allowed_ips: netifd's route_allowed_ips;
+-	#        none: install no routes (you route it yourself, e.g. pbr)
+-	option route_mode 'split'
+-	option check_interval '15'
+-	option fail_threshold '3'
+-	option handshake_timeout '180'
+-	option connect_timeout '20'
+-	option probe_timeout '7'
+-	option failover_candidates '5'
+-	list ping_target '1.1.1.1'
+-	list ping_target '1.0.0.1'
+-	# executable called with "connect" / "disconnect" (optional)
+-	option hook ''
+-	option hook_timeout '90'
+-	# seconds a profile provider (/usr/lib/wgswitch/providers/*) may take
+-	# to list or render
+-	option provider_timeout '10'
+-	option probe_interface 'wgsprobe'
+-	option fwmark '0x5157'
+-	option probe_table '5157'
+-	option probe_rule_priority '5157'
++ option interface 'wg_test'
++ option conf_dir '/etc/wgswitch/profiles'
++ option route_mode 'none'
++ option killswitch 'monitor'
++ option check_interval '30'
++ option handshake_timeout '180'
++ option connect_timeout '20'
++ option live '0'
+ 
+ config state 'state'
+-	option enabled '0'
++ option enabled '0'
+diff -ruN upstream/wgswitch/files/wgswitch.keep packages/wgswitch/files/wgswitch.keep
+--- upstream/wgswitch/files/wgswitch.keep	2026-12-16 12:01:24
++++ packages/wgswitch/files/wgswitch.keep	2026-12-31 23:54:29
+@@ -1,2 +1 @@
+-/etc/wireguard/
+ /etc/wgswitch/

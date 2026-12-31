@@ -1,0 +1,23 @@
+#!/bin/sh
+# Restricted LuCI entry point for the 24.10 port.
+umask 077
+cli=/usr/sbin/wgswitch
+case "$1" in
+ status|list) exec "$cli" "$1" --json;;
+ disconnect) exec "$cli" disconnect --bg;;
+esac
+name=$2
+case "$name" in ''|[-.]*|*[!a-zA-Z0-9_.-]*|*.conf) exit 2;; esac
+[ "${#name}" -le 64 ] || exit 2
+case "$1" in
+ connect) exec "$cli" connect --bg "$name";;
+ remove) exec "$cli" remove "$name";;
+ import)
+  case "$3" in ''|*[!a-f0-9]*) exit 2;; esac
+  f=/var/run/wgswitch/in-$3
+  [ -f "$f" ] && [ ! -L "$f" ] || exit 2
+  trap 'rm -f "$f"' EXIT
+  [ "$(wc -c < "$f")" -le 32768 ] || exit 2
+  "$cli" add "$f" "$name";;
+ *) exit 2;;
+esac

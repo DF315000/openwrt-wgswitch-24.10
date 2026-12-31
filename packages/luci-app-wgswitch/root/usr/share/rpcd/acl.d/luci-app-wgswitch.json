@@ -1,0 +1,9 @@
+{"luci-app-wgswitch":{"description":"WireGuard 配置管理",
+"read":{"ubus":{"file":["exec"]},"file":{
+"/usr/lib/wgswitch/panel status":["exec"],"/usr/lib/wgswitch/panel list":["exec"]}},
+"write":{"ubus":{"file":["exec","write"]},"file":{
+"/var/run/wgswitch/in-*":["write"],
+"/usr/lib/wgswitch/panel import *":["exec"],
+"/usr/lib/wgswitch/panel remove *":["exec"],
+"/usr/lib/wgswitch/panel connect *":["exec"],
+"/usr/lib/wgswitch/panel disconnect":["exec"]}}}}
